@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const horarioController = require('../controllers/horario.controller'); 
+const { requireSession, requireRoles } = require('../lib/session');
+const adminOnly = [requireSession, requireRoles(3, 4)];
 
 // ==========================================
 // RUTAS PARA LEER DATOS (GET)
@@ -16,12 +18,12 @@ router.get('/:id/dias', horarioController.getDiasPorHorario);
 // ==========================================
 
 // Crear un nuevo horario (POST)
-router.post('/crear', horarioController.createHorario);
+router.post('/crear', adminOnly, horarioController.createHorario);
 
 // Editar un horario existente (PUT)
-router.put('/editar/:id', horarioController.updateHorario);
+router.put('/editar/:id', adminOnly, horarioController.updateHorario);
 
 // Eliminar un horario de la base de datos (DELETE)
-router.delete('/eliminar/:id', horarioController.deleteHorario);
+router.delete('/eliminar/:id', adminOnly, horarioController.deleteHorario);
 
 module.exports = router;

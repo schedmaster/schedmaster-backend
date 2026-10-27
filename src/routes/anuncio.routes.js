@@ -5,21 +5,21 @@ const router = express.Router();
 
 const anuncioController = require('../controllers/anuncio.controller');
 const upload = require('../middlewares/upload');
+const { requireSession, requireRoles } = require('../lib/session');
+const adminOnly = [requireSession, requireRoles(3, 4)];
 
 // GET
-router.get('/', anuncioController.obtenerAnuncios);
+router.get('/', requireSession, anuncioController.obtenerAnuncios);
 
 // POST
-router.post('/', upload.single('imagen'), anuncioController.crearAnuncio);
+router.post('/', adminOnly, upload.single('imagen'), anuncioController.crearAnuncio);
 
 // 🔥 PRUEBA PRIMERO
-router.delete('/test', (req, res) => {
-  res.send('DELETE funciona');
-});
+router.delete('/test', adminOnly, (req, res) => res.send('DELETE funciona'));
 
 // DELETE REAL
-router.delete('/:id', anuncioController.eliminarAnuncio);
+router.delete('/:id', adminOnly, anuncioController.eliminarAnuncio);
 
-router.put('/:id', upload.single('imagen'), anuncioController.actualizarAnuncio);
+router.put('/:id', adminOnly, upload.single('imagen'), anuncioController.actualizarAnuncio);
 
 module.exports = router;

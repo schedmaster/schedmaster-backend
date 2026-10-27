@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('dotenv').config({ override: true });
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -129,6 +129,7 @@ app.use('/api/catalogo', catalogoRoutes);
 app.use('/api/horarios', horarioRoutes);
 app.use('/api/lista-espera', listaEsperaRoutes);
 app.use('/api/inscripciones', inscripcionRoutes);
+app.use('/api/alumno', require('./src/routes/student.routes'));
 app.use('/api/periodos', require('./src/routes/periodo.routes'));
 // 🔹 AQUÍ ESTABA EL DETALLE: Cambiamos el nombre para que coincida con el frontend
 app.use('/api/asistencias', adminAsistenciaRoutes);

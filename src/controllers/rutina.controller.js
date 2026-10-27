@@ -54,6 +54,9 @@ exports.obtenerRutinasComunidad = async (req, res) => {
 exports.obtenerRutinasPorUsuario = async (req, res) => {
   try {
     const { id_usuario } = req.params;
+    if (Number(id_usuario) !== req.sessionUser.id_usuario) {
+      return res.status(403).json({ message: 'No tienes permiso para consultar estas rutinas' });
+    }
 
     const rutinas = await prisma.rutina.findMany({
       where: { id_usuario: Number(id_usuario) },
@@ -104,10 +107,10 @@ exports.obtenerRutinaPorId = async (req, res) => {
 =========================*/
 exports.crearRutina = async (req, res) => {
   try {
-    const { id_usuario, nombre, descripcion, ejercicios } = req.body;
+    const { nombre, descripcion, ejercicios } = req.body;
 
-    if (!id_usuario || !nombre || !String(nombre).trim()) {
-      return res.status(400).json({ message: 'Falta el usuario o el nombre de la rutina' });
+    if (!nombre || !String(nombre).trim()) {
+      return res.status(400).json({ message: 'Falta el nombre de la rutina' });
     }
 
     const ejerciciosLimpios = normalizarEjercicios(ejercicios);
@@ -117,7 +120,7 @@ exports.crearRutina = async (req, res) => {
 
     const nueva = await prisma.rutina.create({
       data: {
-        id_usuario: Number(id_usuario),
+        id_usuario: req.sessionUser.id_usuario,
         nombre: String(nombre).trim(),
         descripcion: descripcion ? String(descripcion).trim() : null,
         ejercicios: { create: ejerciciosLimpios }
@@ -153,6 +156,8 @@ exports.actualizarRutina = async (req, res) => {
     }
 
     const actualizada = await prisma.$transaction(async (tx) => {
+      const own = await tx.rutina.findFirst({ where: { id_rutina: Number(id), id_usuario: req.sessionUser.id_usuario } });
+      if (!own) return null;
       await tx.rutinaEjercicio.deleteMany({ where: { id_rutina: Number(id) } });
 
       return tx.rutina.update({
@@ -169,6 +174,8 @@ exports.actualizarRutina = async (req, res) => {
       });
     });
 
+    if (!actualizada) return res.status(404).json({ message: 'La rutina no existe' });
+
     res.json(actualizada);
   } catch (error) {
     console.error('Error al actualizar la rutina:', error);
@@ -184,7 +191,7 @@ exports.eliminarRutina = async (req, res) => {
     const { id } = req.params;
 
     const eliminada = await prisma.rutina.deleteMany({
-      where: { id_rutina: Number(id) }
+      where: { id_rutina: Number(id), id_usuario: req.sessionUser.id_usuario }
     });
 
     if (eliminada.count === 0) {
@@ -204,11 +211,6 @@ exports.eliminarRutina = async (req, res) => {
 exports.tomarRutina = async (req, res) => {
   try {
     const { id } = req.params;
-    const { id_usuario } = req.body;
-
-    if (!id_usuario) {
-      return res.status(400).json({ message: 'Falta el usuario que toma la rutina' });
-    }
 
     const original = await prisma.rutina.findUnique({
       where: { id_rutina: Number(id) },
@@ -221,7 +223,7 @@ exports.tomarRutina = async (req, res) => {
 
     const copia = await prisma.rutina.create({
       data: {
-        id_usuario: Number(id_usuario),
+        id_usuario: req.sessionUser.id_usuario,
         nombre: original.nombre,
         descripcion: original.descripcion,
         id_rutina_origen: original.id_rutina,

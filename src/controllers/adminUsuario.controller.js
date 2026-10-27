@@ -7,18 +7,11 @@ const bcrypt = require('bcrypt');
 exports.obtenerUsuariosFiltrados = async (req, res) => {
   try {
     const usuarios = await prisma.usuario.findMany({
-      where: {
-        OR: [
-          { rol: { nombre_rol: { in: ['administrador_general', 'entrenador'] } } },
-          {
-            AND: [
-              { rol: { nombre_rol: { in: ['docente', 'estudiante'] } } },
-              { inscripciones: { some: { estado: 'aprobado' } } }
-            ]
-          }
-        ]
-      },
-      include: { rol: true, carrera: true }
+      select: {
+        id_usuario: true, nombre: true, apellido_paterno: true, apellido_materno: true,
+        correo: true, id_carrera: true, id_rol: true, activo: true,
+        rol: true, carrera: true
+      }
     });
     res.json(usuarios);
   } catch (error) {

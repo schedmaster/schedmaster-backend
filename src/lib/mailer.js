@@ -1,4 +1,4 @@
-﻿require("dotenv").config();
+require("dotenv").config({ override: true });
 
 const DISABLE_MAILER = ['1', 'true', 'yes'].includes(String(process.env.DISABLE_MAILER || '').toLowerCase());
 
@@ -277,13 +277,13 @@ async function sendConvocatoriaActivaEmail({ to, periodo }) {
                     <tr><td><b>Inicio:</b> ${new Date(periodo.fecha_inicio_inscripcion).toLocaleDateString()}</td></tr>
                     <tr><td><b>Fin:</b> ${new Date(periodo.fecha_fin_inscripcion).toLocaleDateString()}</td></tr>
                   </table>
-                  <p>Puedes ingresar al sistema para registrarte.</p>
+                  <p>Ingresa a SchedMaster para crear tu cuenta o postularte con la cuenta que ya tienes.</p>
                   <table width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;">
                     <tr>
                       <td align="center">
-                        <a href="${process.env.FRONTEND_URL || 'https://schedmaster-frontend.vercel.app'}/register"
+                        <a href="${process.env.FRONTEND_URL || 'https://schedmaster-frontend.vercel.app'}/seleccion-servicio"
                            style="background:#2563eb;color:#ffffff;padding:12px 20px;text-decoration:none;border-radius:5px;display:inline-block;">
-                          Registrarme
+                          Ver convocatoria
                         </a>
                       </td>
                     </tr>

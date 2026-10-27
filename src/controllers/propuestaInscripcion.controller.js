@@ -1,237 +1,109 @@
-const { sendMail } = require('../lib/mailer')
-const prisma = require('../../prisma/client')
+const prisma = require('../../prisma/client');
+const { sendMail } = require('../lib/mailer');
+const { isClosed } = require('../lib/periods');
+const { validateSlot, httpError } = require('../services/capacity.service');
+const { notifyUser } = require('../services/notification.service');
 
-// ==========================================
-// HELPER — verificar lugares disponibles
-// ==========================================
-const verificarLugares = async (id_horario, diasIds, client = prisma) => {
-  const horario = await client.horario.findUnique({
-    where: { id_horario: Number.parseInt(id_horario) }
-  })
-
-  if (!horario) throw new Error('Horario no encontrado')
-
-  let minimoDisponible = Infinity
-
-  for (const id_dia of diasIds) {
-    const ocupados = await client.inscripcion.count({
-      where: {
-        id_horario: Number.parseInt(id_horario),
-        estado: 'aprobado',
-        diasSeleccionados: {
-          some: { id_dia: Number.parseInt(id_dia) }
-        }
-      }
-    })
-
-    const disponibles = horario.capacidad_maxima - ocupados
-    if (disponibles < minimoDisponible) minimoDisponible = disponibles
-  }
-
-  return {
-    disponibles: minimoDisponible,
-    capacidad: horario.capacidad_maxima
-  }
-}
-
-// ==========================================
-// 1. ENVIAR PROPUESTA (Link a /pending)
-// ==========================================
-const enviarPropuesta = async (req, res) => {
+async function sendProposalEmail(usuario, horario, dias) {
   try {
-    const { correo, horarioId, dias } = req.body
-
-    if (!correo || !horarioId || !dias || dias.length === 0) {
-      return res.status(400).json({ message: 'Faltan datos para enviar la propuesta' })
-    }
-
-    const usuario = await prisma.usuario.findUnique({ where: { correo } })
-    if (!usuario) return res.status(404).json({ message: 'Usuario no encontrado' })
-
-    const inscripcion = await prisma.inscripcion.findFirst({
-      where: { id_usuario: usuario.id_usuario, estado: 'pendiente' }
-    })
-    if (!inscripcion) return res.status(404).json({ message: 'No hay inscripción pendiente' })
-
-    const horario = await prisma.horario.findUnique({
-      where: { id_horario: Number.parseInt(horarioId) }
-    })
-    if (!horario) return res.status(404).json({ message: 'Horario no encontrado' })
-
-    const { disponibles } = await verificarLugares(horarioId, dias)
-
-    if (disponibles <= 0) {
-      return res.status(409).json({
-        message: 'Los lugares en este horario han sido cubiertos',
-        disponibles: 0
-      })
-    }
-
-    const diasDB = await prisma.dia.findMany({
-      where: { id_dia: { in: dias.map(Number) } }
-    })
-    const diasTexto = diasDB.map(d => d.nombre).join(', ')
-
-    await prisma.propuesta.updateMany({
-      where: { id_inscripcion: inscripcion.id_inscripcion, estado: 'pendiente' },
-      data: { estado: 'cancelada' }
-    })
-
-    const propuesta = await prisma.propuesta.create({
-      data: {
-        id_inscripcion: inscripcion.id_inscripcion,
-        id_horario: Number.parseInt(horarioId),
-        id_usuario: usuario.id_usuario,
-        estado: 'pendiente'
-      }
-    })
-
-    await prisma.propuestaDia.createMany({
-      data: dias.map(d => ({
-        id_propuesta: propuesta.id_propuesta,
-        id_dia: Number.parseInt(d)
-      }))
-    })
-
-    await prisma.inscripcion.update({
-      where: { id_inscripcion: inscripcion.id_inscripcion },
-      data: { estado: 'propuesta_enviada' }
-    })
-
-    const FRONTEND_URL = process.env.FRONTEND_URL || 'https://schedmaster-frontend.vercel.app';
-
-    const html = `
-      <div style="font-family: Arial, sans-serif; max-width:600px; margin:auto; border:1px solid #eee; padding:20px; border-radius:10px; color: #333;">
-        <h2 style="color:#2563eb;">Propuesta de Horario - SchedMaster UTEQ</h2>
-        <p>Hola <strong>${usuario.nombre}</strong>,</p>
-        <p>Hemos revisado tu solicitud y te proponemos un nuevo horario:</p>
-        <div style="background:#f3f4f6; padding:15px; border-radius:8px; margin:20px 0; border-left: 5px solid #2563eb;">
-          <p style="margin: 5px 0;"><strong>Horario:</strong> ${horario.hora_inicio.substring(0,5)} - ${horario.hora_fin.substring(0,5)}</p>
-          <p style="margin: 5px 0;"><strong>Días:</strong> ${diasTexto}</p>
-        </div>
-        <p>Haz clic en el botón para aceptar o rechazar:</p>
-        <div style="text-align: center; margin: 30px 0;">
-          <a href="${FRONTEND_URL}/pending"
-             style="background:#2563eb; color:white; padding:14px 25px; text-decoration:none; border-radius:5px; display:inline-block; font-weight: bold;">
-            Ver mi propuesta
-          </a>
-        </div>
-      </div>
-    `
-
+    const frontend = process.env.FRONTEND_URL || 'http://localhost:3000';
     await sendMail({
-      to: correo,
-      subject: 'Propuesta de horario para tu inscripción',
-      html
-    })
-
-    res.json({ message: 'Propuesta enviada correctamente', disponibles: disponibles - 1 })
-
+      to: usuario.correo,
+      subject: 'Propuesta de horario para el gimnasio',
+      html: `<p>Hola ${usuario.nombre}, tienes una contrapropuesta de horario.</p>
+        <p>${horario.hora_inicio}–${horario.hora_fin}; días: ${dias.join(', ')}.</p>
+        <p><a href="${frontend}/convocatorias">Revísala en tu panel</a>.</p>`
+    });
   } catch (error) {
-    console.error('❌ Error en enviarPropuesta:', error)
-    res.status(500).json({ message: 'Error enviando propuesta' })
+    console.error('No se pudo enviar correo de contrapropuesta:', error);
   }
 }
 
-// ==========================================
-// 2. OBTENER PROPUESTA DEL USUARIO
-// ==========================================
-const obtenerPropuestaUsuario = async (req, res) => {
+exports.enviarPropuesta = async (req, res) => {
   try {
-    const { id_usuario } = req.params
+    const idInscripcion = Number(req.body.id_inscripcion);
+    const idHorario = Number(req.body.horarioId);
+    const dias = Array.isArray(req.body.dias) ? req.body.dias.map(Number) : [];
+    if (!Number.isInteger(idInscripcion) || !Number.isInteger(idHorario)) {
+      return res.status(400).json({ message: 'Solicitud y horario requeridos' });
+    }
+    const result = await prisma.$transaction(async tx => {
+      const inscripcion = await tx.inscripcion.findUnique({
+        where: { id_inscripcion: idInscripcion }, include: { periodo: true, usuario: true }
+      });
+      if (!inscripcion) throw httpError('Solicitud no encontrada', 404);
+      if (inscripcion.estado !== 'pendiente' || isClosed(inscripcion.periodo)) throw httpError('La solicitud ya no admite propuestas', 409);
+      const slot = await validateSlot(tx, idHorario, inscripcion.id_periodo, dias);
+      const propuesta = await tx.propuesta.create({
+        data: {
+          id_inscripcion: idInscripcion, id_horario: idHorario, id_usuario: inscripcion.id_usuario,
+          estado: 'pendiente', dias: { create: slot.dias.map(id_dia => ({ id_dia })) }
+        }
+      });
+      await tx.inscripcion.update({ where: { id_inscripcion: idInscripcion }, data: { estado: 'propuesta_enviada' } });
+      await notifyUser(inscripcion.id_usuario, 'contrapropuesta', 'Nueva propuesta de horario',
+        `Revisa la alternativa para ${inscripcion.periodo.nombre_periodo} y responde en tu panel.`, tx);
+      const diasDB = await tx.dia.findMany({ where: { id_dia: { in: slot.dias } } });
+      return { propuesta, usuario: inscripcion.usuario, horario: slot.horario, dias: diasDB.map(d => d.nombre) };
+    }, { isolationLevel: 'Serializable' });
+    await sendProposalEmail(result.usuario, result.horario, result.dias);
+    return res.json({ message: 'Propuesta enviada correctamente', propuesta: result.propuesta });
+  } catch (error) {
+    console.error('Error al enviar propuesta:', error);
+    return res.status(error.statusCode || (error.code === 'P2034' ? 409 : 500)).json({ message: error.statusCode ? error.message : 'Error enviando propuesta' });
+  }
+};
+
+exports.obtenerPropuestaUsuario = async (req, res) => {
+  try {
+    const userId = Number(req.params.id_usuario);
+    if (userId !== req.sessionUser.id_usuario && ![3, 4].includes(req.sessionUser.id_rol)) {
+      return res.status(403).json({ message: 'Sin permiso' });
+    }
     const propuesta = await prisma.propuesta.findFirst({
-      where: { id_usuario: Number.parseInt(id_usuario), estado: 'pendiente' },
-      include: { horario: true, dias: { include: { dia: true } } },
-      orderBy: { id_propuesta: 'desc' }
-    })
-    res.json(propuesta || null)
-  } catch (error) {
-    console.error('❌ Error en obtenerPropuestaUsuario:', error)
-    res.status(500).json({ message: 'Error obteniendo propuesta' })
+      where: { id_usuario: userId, estado: 'pendiente' },
+      include: { horario: true, dias: { include: { dia: true } } }, orderBy: { fecha_envio: 'desc' }
+    });
+    return res.json(propuesta || null);
+  } catch {
+    return res.status(500).json({ message: 'Error obteniendo propuesta' });
   }
-}
+};
 
-// ==========================================
-// 3. ACEPTAR PROPUESTA
-// ==========================================
-const aceptarPropuesta = async (req, res) => {
+async function responder(req, res, aceptar) {
   try {
-    const { id_propuesta } = req.body
-    await prisma.$transaction(async (tx) => {
+    const id = Number(req.body.id_propuesta);
+    if (!Number.isInteger(id)) return res.status(400).json({ message: 'id_propuesta requerido' });
+    await prisma.$transaction(async tx => {
       const propuesta = await tx.propuesta.findUnique({
-        where: { id_propuesta: Number.parseInt(id_propuesta) },
-        include: { dias: true }
-      })
-
-      if (!propuesta) throw new Error('Propuesta no encontrada')
-
-      const diasIds = propuesta.dias.map(d => d.id_dia)
-      const { disponibles } = await verificarLugares(propuesta.id_horario, diasIds, tx)
-
-      if (disponibles <= 0) {
-        const err = new Error('Los lugares han sido cubiertos')
-        err.code = 'SIN_LUGARES'
-        throw err
+        where: { id_propuesta: id },
+        include: { dias: true, inscripcion: { include: { periodo: true } } }
+      });
+      if (!propuesta) throw httpError('Propuesta no encontrada', 404);
+      if (propuesta.id_usuario !== req.sessionUser.id_usuario) throw httpError('Sin permiso', 403);
+      if (propuesta.estado !== 'pendiente' || propuesta.inscripcion.estado !== 'propuesta_enviada') {
+        throw httpError('La propuesta ya fue respondida', 409);
       }
-
-      await tx.propuesta.update({
-        where: { id_propuesta: propuesta.id_propuesta },
-        data: { estado: 'aceptada', fecha_respuesta: new Date() }
-      })
-
+      if (isClosed(propuesta.inscripcion.periodo)) throw httpError('La convocatoria ya termino', 409);
+      const dias = propuesta.dias.map(item => item.id_dia);
+      if (aceptar) await validateSlot(tx, propuesta.id_horario, propuesta.inscripcion.id_periodo, dias);
+      await tx.propuesta.update({ where: { id_propuesta: id }, data: { estado: aceptar ? 'aceptada' : 'rechazada', fecha_respuesta: new Date() } });
       await tx.inscripcion.update({
         where: { id_inscripcion: propuesta.id_inscripcion },
-        data: {
-          estado: 'aprobado',
-          fecha_decision: new Date(),
-          id_horario: propuesta.id_horario
-        }
-      })
-
-      await tx.usuario.update({
-        where: { id_usuario: propuesta.id_usuario },
-        data: { activo: true }
-      })
-    })
-    res.json({ message: 'Inscripción finalizada con éxito' })
+        data: { estado: aceptar ? 'aprobado' : 'rechazado', fecha_decision: new Date(),
+          ...(aceptar ? { id_horario: propuesta.id_horario,
+            diasSeleccionados: { deleteMany: {}, create: dias.map(id_dia => ({ id_dia })) } } : {}) }
+      });
+      await notifyUser(propuesta.id_usuario, aceptar ? 'propuesta_aceptada' : 'propuesta_rechazada',
+        aceptar ? 'Horario confirmado' : 'Propuesta rechazada',
+        aceptar ? 'Tu horario alternativo fue confirmado.' : 'La propuesta fue rechazada. Puedes volver a postularte si hay plazo disponible.', tx);
+    }, { isolationLevel: 'Serializable' });
+    return res.json({ message: aceptar ? 'Horario confirmado' : 'Propuesta rechazada' });
   } catch (error) {
-    if (error.code === 'SIN_LUGARES') {
-      return res.status(409).json({ message: 'Sin lugares disponibles', disponibles: 0 })
-    }
-    res.status(500).json({ message: 'Error al aceptar propuesta' })
+    console.error('Error al responder propuesta:', error);
+    return res.status(error.statusCode || (error.code === 'P2034' ? 409 : 500)).json({ message: error.statusCode ? error.message : 'No se pudo responder' });
   }
 }
 
-// ==========================================
-// 4. RECHAZAR Y BORRAR USUARIO 🧨
-// ==========================================
-const rechazarPropuesta = async (req, res) => {
-  try {
-    const { id_propuesta } = req.body
-    if (!id_propuesta) return res.status(400).json({ message: 'id_propuesta requerido' })
-
-    await prisma.$transaction(async (tx) => {
-      const propuesta = await tx.propuesta.findUnique({
-        where: { id_propuesta: Number.parseInt(id_propuesta) }
-      })
-      if (!propuesta) throw new Error('Propuesta no encontrada')
-
-      const idUsuario = propuesta.id_usuario
-      const idInscripcion = propuesta.id_inscripcion
-
-      // Borrado en cascada manual para evitar errores de FK
-      await tx.propuestaDia.deleteMany({ where: { id_propuesta: propuesta.id_propuesta } })
-      await tx.propuesta.delete({ where: { id_propuesta: propuesta.id_propuesta } })
-      await tx.inscripcionDia.deleteMany({ where: { id_inscripcion: idInscripcion } })
-      await tx.inscripcion.delete({ where: { id_inscripcion: idInscripcion } })
-      await tx.usuario.delete({ where: { id_usuario: idUsuario } })
-    })
-
-    res.json({ message: 'Propuesta rechazada y usuario borrado correctamente' })
-  } catch (error) {
-    console.error('❌ Error en rechazarPropuesta:', error)
-    res.status(500).json({ message: 'Error al procesar el rechazo' })
-  }
-}
-
-module.exports = { enviarPropuesta, obtenerPropuestaUsuario, aceptarPropuesta, rechazarPropuesta }
+exports.aceptarPropuesta = (req, res) => responder(req, res, true);
+exports.rechazarPropuesta = (req, res) => responder(req, res, false);

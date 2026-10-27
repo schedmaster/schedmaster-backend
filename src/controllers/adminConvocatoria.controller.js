@@ -1,6 +1,7 @@
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 const { sendConvocatoriaActivaEmail } = require('../lib/mailer');
+const { validatePeriodDates, isEnrollmentOpen } = require('../lib/periods');
 
 function parseRequiredDate(value, fieldName) {
   const date = new Date(value);
@@ -115,20 +116,25 @@ exports.crearPeriodo = async (req, res) => {
     } = req.body;
 
     const entrenadorId = await resolveEntrenadorId(id_entrenador);
+    const fechas = {
+      fecha_inicio_inscripcion: parseRequiredDate(fecha_inicio_inscripcion, 'fecha_inicio_inscripcion'),
+      fecha_fin_inscripcion: parseRequiredDate(fecha_fin_inscripcion, 'fecha_fin_inscripcion'),
+      fecha_inicio_actividades: parseRequiredDate(fecha_inicio_actividades, 'fecha_inicio_actividades'),
+      fecha_fin_periodo: parseRequiredDate(fecha_fin_periodo, 'fecha_fin_periodo')
+    };
+    validatePeriodDates(fechas, await prisma.periodo.findMany());
 
     const nuevo = await prisma.periodo.create({
       data: {
         nombre_periodo,
-        fecha_inicio_inscripcion: parseRequiredDate(fecha_inicio_inscripcion, 'fecha_inicio_inscripcion'),
-        fecha_fin_inscripcion: parseRequiredDate(fecha_fin_inscripcion, 'fecha_fin_inscripcion'),
-        fecha_inicio_actividades: parseRequiredDate(fecha_inicio_actividades, 'fecha_inicio_actividades'),
-        fecha_fin_periodo: parseRequiredDate(fecha_fin_periodo, 'fecha_fin_periodo'),
+        ...fechas,
         estado,
+        fecha_cierre: estado === 'inactivo' ? new Date() : null,
         id_entrenador: entrenadorId
       }
     });
 
-    if (estado === 'activo') {
+    if (isEnrollmentOpen(nuevo)) {
       notifyListaEsperaConvocatoria(nuevo);
     }
 
@@ -209,51 +215,30 @@ exports.actualizarPeriodo = async (req, res) => {
     }
 
     const entrenadorId = await resolveEntrenadorId(id_entrenador || periodoAntes.id_entrenador);
+    const fechas = {
+      fecha_inicio_inscripcion: parseRequiredDate(fecha_inicio_inscripcion, 'fecha_inicio_inscripcion'),
+      fecha_fin_inscripcion: parseRequiredDate(fecha_fin_inscripcion, 'fecha_fin_inscripcion'),
+      fecha_inicio_actividades: parseRequiredDate(fecha_inicio_actividades, 'fecha_inicio_actividades'),
+      fecha_fin_periodo: parseRequiredDate(fecha_fin_periodo, 'fecha_fin_periodo')
+    };
+    validatePeriodDates(fechas, await prisma.periodo.findMany({ where: { id_periodo: { not: Number(id) } } }));
 
     // ✏️ Actualizar periodo
     const actualizado = await prisma.periodo.update({
       where: { id_periodo: Number.parseInt(id) },
       data: {
         nombre_periodo,
-        fecha_inicio_inscripcion: parseRequiredDate(fecha_inicio_inscripcion, 'fecha_inicio_inscripcion'),
-        fecha_fin_inscripcion: parseRequiredDate(fecha_fin_inscripcion, 'fecha_fin_inscripcion'),
-        fecha_inicio_actividades: parseRequiredDate(fecha_inicio_actividades, 'fecha_inicio_actividades'),
-        fecha_fin_periodo: parseRequiredDate(fecha_fin_periodo, 'fecha_fin_periodo'),
+        ...fechas,
         estado,
+        fecha_cierre: estado === 'inactivo'
+          ? periodoAntes.fecha_cierre || new Date()
+          : null,
         id_entrenador: entrenadorId
       }
     });
 
-    // 🔴 Si el periodo pasa a inactivo → desactivar usuarios inscritos
-    if (periodoAntes.estado !== 'inactivo' && estado === 'inactivo') {
-      setTimeout(async () => {
-        try {
-          const inscripciones = await prisma.inscripcion.findMany({
-            where: { id_periodo: Number.parseInt(id) },
-            select: { id_usuario: true }
-          });
-
-          const idsUsuarios = inscripciones.map(i => i.id_usuario);
-
-          if (idsUsuarios.length > 0) {
-            await prisma.usuario.updateMany({
-              where: {
-                id_usuario: { in: idsUsuarios },
-                id_rol: { in: [1, 2] }
-              },
-              data: { activo: false }
-            });
-
-            console.log(`🔴 ${idsUsuarios.length} usuarios desactivados por cierre de periodo ${id}`);
-          }
-        } catch (err) {
-          console.error('❌ Error desactivando usuarios:', err);
-        }
-      }, 0);
-    }
-
     // 📧 Si el periodo pasa a activo → notificar lista de espera
-    if (periodoAntes.estado !== 'activo' && estado === 'activo') {
+    if (!isEnrollmentOpen(periodoAntes) && isEnrollmentOpen(actualizado)) {
       notifyListaEsperaConvocatoria(actualizado);
     }
 
@@ -286,7 +271,7 @@ exports.notificarConvocatoriaActiva = async (req, res) => {
       return res.status(404).json({ message: 'Convocatoria no encontrada' });
     }
 
-    if (periodo.estado !== 'activo') {
+    if (!isEnrollmentOpen(periodo)) {
       return res.status(409).json({ message: 'Solo se puede notificar una convocatoria activa' });
     }
 

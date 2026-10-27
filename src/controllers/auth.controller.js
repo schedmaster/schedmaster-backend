@@ -3,7 +3,6 @@ const bcrypt = require('bcrypt');
 const { generateRSAKeyPair, decryptAESKeyWithRSA, decryptWithAES } = require('../lib/cryptoHelper');
 const { saveKey, consumeKey } = require('../lib/keyStore');
 const { buildLoginResponse } = require('../services/authResponse.service');
-const { evaluarUsuario } = require('../lib/neurona');
 const {
   createLogin2FAChallenge,
   verifyLogin2FAChallenge,
@@ -73,17 +72,7 @@ function toOptionalInt(value, fallback = null) {
   return value ? Number.parseInt(value) : fallback;
 }
 
-function isInscribableRole(rol) {
-  return rol === 1 || rol === 2;
-}
-
-function getPrioridadByScore(score) {
-  if (score >= 0.8) return 'alta';
-  if (score >= 0.5) return 'media';
-  return 'baja';
-}
-
-function buildUsuarioData(input, hashedPassword, rol, activo) {
+function buildUsuarioData(input, hashedPassword, rol) {
   return {
     nombre: input.nombre,
     apellido_paterno: input.apellido_paterno,
@@ -93,111 +82,18 @@ function buildUsuarioData(input, hashedPassword, rol, activo) {
     id_division: toOptionalInt(input.id_division),
     cuatrimestre: toOptionalInt(input.cuatrimestre, 1),
     id_rol: rol,
-    activo
+    activo: true
   };
 }
 
-async function saveUsuario(tx, input, correoNormalizado, usuarioExistente, hashedPassword, rol, activo) {
-  const data = buildUsuarioData(input, hashedPassword, rol, activo);
-
-  if (usuarioExistente?.activo === false) {
-    return tx.usuario.update({
-      where: { correo: correoNormalizado },
-      data
-    });
-  }
-
+async function createRegisteredUser(tx, input, correoNormalizado, hashedPassword) {
+  const rol = Number.parseInt(input.id_rol);
   return tx.usuario.create({
     data: {
-      ...data,
+      ...buildUsuarioData(input, hashedPassword, rol),
       correo: correoNormalizado
     }
   });
-}
-
-async function createPendingInscripcion(tx, userId, idHorario, diasSeleccionados = []) {
-  const periodoActivo = await tx.periodo.findFirst({
-    where: { estado: 'activo' },
-    select: { id_periodo: true }
-  });
-
-  if (!periodoActivo) {
-    throw new Error('No existe un periodo activo');
-  }
-
-  const inscripcion = await tx.inscripcion.create({
-    data: {
-      usuario: { connect: { id_usuario: userId } },
-      horario: { connect: { id_horario: Number.parseInt(idHorario) } },
-      periodo: { connect: { id_periodo: periodoActivo.id_periodo } },
-      fecha_inscripcion: new Date(),
-      estado: 'pendiente',
-      prioridad: 'normal'
-    }
-  });
-
-  if (diasSeleccionados.length === 0) {
-    return inscripcion;
-  }
-
-  await tx.inscripcionDia.createMany({
-    data: diasSeleccionados.map(idDia => ({
-      id_inscripcion: inscripcion.id_inscripcion,
-      id_dia: Number.parseInt(idDia)
-    }))
-  });
-
-  return inscripcion;
-}
-
-async function updateInscripcionByHistory(tx, user, inscripcion, correoNormalizado) {
-  const todasAsistencias = await tx.asistencia.findMany({
-    where: { id_usuario: user.id_usuario }
-  });
-
-  if (todasAsistencias.length === 0) {
-    return;
-  }
-
-  const asistidas = todasAsistencias.filter(asistencia => asistencia.asistio).length;
-  const faltas = todasAsistencias.length - asistidas;
-  const score = evaluarUsuario({ asistencias: asistidas, faltas });
-  const prioridad = getPrioridadByScore(score);
-  const shouldApprove = score >= 0.8;
-
-  await tx.inscripcion.update({
-    where: { id_inscripcion: inscripcion.id_inscripcion },
-    data: {
-      prioridad,
-      ...(shouldApprove && { estado: 'aprobado', fecha_decision: new Date() })
-    }
-  });
-
-  if (shouldApprove) {
-    console.log(`Auto-aprobado por neurona (score: ${score.toFixed(3)}): ${correoNormalizado}`);
-  }
-}
-
-async function createRegisteredUser(tx, input, correoNormalizado, usuarioExistente, hashedPassword) {
-  const rol = Number.parseInt(input.id_rol);
-  const activoAutomatico = rol === 3 || rol === 4;
-  const activo = activoAutomatico || (usuarioExistente?.activo === false && isInscribableRole(rol));
-  const user = await saveUsuario(tx, input, correoNormalizado, usuarioExistente, hashedPassword, rol, activo);
-
-  if (isInscribableRole(rol)) {
-    const inscripcion = await createPendingInscripcion(
-      tx,
-      user.id_usuario,
-      input.id_horario,
-      input.dias_seleccionados
-    );
-
-    if (usuarioExistente?.activo === false) {
-      await updateInscripcionByHistory(tx, user, inscripcion, correoNormalizado);
-    }
-  }
-
-  return user;
 }
 
 /**
@@ -206,7 +102,12 @@ async function createRegisteredUser(tx, input, correoNormalizado, usuarioExisten
 exports.register = async (req, res) => {
   try {
     const input = req.body;
-    const correoNormalizado = input.correo.toLowerCase().trim();
+    const correoNormalizado = String(input.correo || '').toLowerCase().trim();
+
+    if (!correoNormalizado || ![1, 2].includes(Number(input.id_rol)) ||
+        !input.nombre || !input.apellido_paterno || !input.apellido_materno) {
+      return res.status(400).json({ message: 'Datos de registro invalidos' });
+    }
 
     if (!esContrasenaValida(input.password)) {
       return res.status(400).json({
@@ -218,24 +119,19 @@ exports.register = async (req, res) => {
       where: { correo: correoNormalizado }
     });
 
-    if (usuarioExistente?.activo) {
-      return res.status(400).json({ message: 'El correo ya esta registrado y en uso' });
+    if (usuarioExistente) {
+      return res.status(409).json({ message: 'El correo ya pertenece a una cuenta. Inicia sesion o solicita ayuda al administrador.' });
     }
 
     const hashedPassword = await bcrypt.hash(input.password, 10);
     const nuevoUsuario = await prisma.$transaction(tx =>
-      createRegisteredUser(tx, input, correoNormalizado, usuarioExistente, hashedPassword)
+      createRegisteredUser(tx, input, correoNormalizado, hashedPassword)
     );
 
     const usuarioSeguro = { ...nuevoUsuario };
     delete usuarioSeguro.contrasena;
 
-    const esReactivado = usuarioExistente?.activo === false;
-    const message = esReactivado
-      ? 'Usuario reactivado e inscrito correctamente.'
-      : 'Usuario registrado correctamente.';
-
-    res.status(201).json({ message, usuario: usuarioSeguro });
+    res.status(201).json({ message: 'Usuario registrado correctamente.', usuario: usuarioSeguro });
   } catch (error) {
     console.error('Error en registro:', error);
     res.status(500).json({
@@ -412,10 +308,13 @@ exports.resend2FA = async (req, res) => {
 
 exports.getPerfil = async (req, res) => {
   try {
-    const { id_usuario } = req.params;
+    const id_usuario = req.params.id_usuario || req.sessionUser.id_usuario;
 
     if (!id_usuario || Number.isNaN(Number(id_usuario))) {
       return res.status(400).json({ message: 'id_usuario invalido' });
+    }
+    if (Number(id_usuario) !== req.sessionUser.id_usuario && ![3, 4].includes(req.sessionUser.id_rol)) {
+      return res.status(403).json({ message: 'No tienes permiso para consultar este perfil' });
     }
 
     const user = await prisma.usuario.findUnique({

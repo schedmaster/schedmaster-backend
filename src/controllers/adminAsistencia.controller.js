@@ -1,6 +1,8 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const prisma = require("../../prisma/client");
+const { isGymCurrent, todayKey } = require('../lib/periods');
+const { scheduledDates } = require('../services/constancia.service');
 
 // ==========================================
 // 1. OBTENER ASISTENCIAS PARA ADMIN
@@ -13,7 +15,8 @@ exports.getAsistenciasAdmin = async (req, res) => {
     if (id_periodo) {
       periodoIdParaFiltrar = Number(id_periodo);
     } else {
-      const periodoActivo = await prisma.periodo.findFirst({ where: { estado: 'activo' } });
+      const periodos = await prisma.periodo.findMany({ where: { estado: 'activo' } });
+      const periodoActivo = periodos.find(periodo => isGymCurrent(periodo));
       if (!periodoActivo) return res.status(404).json({ message: "No hay convocatoria activa." });
       periodoIdParaFiltrar = periodoActivo.id_periodo;
     }
@@ -82,40 +85,35 @@ exports.getAsistenciasAdmin = async (req, res) => {
 // ==========================================
 exports.registrarAsistencia = async (req, res) => {
   try {
-    const { id_usuario, id_inscripcion, id_horario, asistio, id_registrado_por, fecha_registro } = req.body;
-    const fechaActual = new Date();
-
-    // ✅ Se elimina la validación de fecha contra el servidor (problema de zona horaria UTC vs México).
-    // La validación de "solo hoy" y "dentro del horario" ya la hace el frontend antes de llamar aquí.
-
-    let inicioDia, finDia;
-    if (fecha_registro) {
-      const partes = fecha_registro.split('-');
-      const fechaLocal = new Date(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]));
-      inicioDia = new Date(fechaLocal); inicioDia.setHours(0, 0, 0, 0);
-      finDia    = new Date(fechaLocal); finDia.setHours(23, 59, 59, 999);
-    } else {
-      inicioDia = new Date(fechaActual); inicioDia.setHours(0, 0, 0, 0);
-      finDia    = new Date(fechaActual); finDia.setHours(23, 59, 59, 999);
+    const { id_usuario, id_inscripcion, id_horario, asistio, fecha_registro } = req.body;
+    const fechaKey = fecha_registro || todayKey();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaKey) || fechaKey > todayKey() || typeof asistio !== 'boolean') {
+      return res.status(400).json({ message: 'Fecha o estado de asistencia invalido' });
     }
-
-    const asistenciaExistente = await prisma.asistencia.findFirst({
-      where: { id_usuario: Number(id_usuario), fecha: { gte: inicioDia, lte: finDia } }
+    const inscripcion = await prisma.inscripcion.findUnique({
+      where: { id_inscripcion: Number(id_inscripcion) },
+      include: { periodo: true, diasSeleccionados: { include: { dia: true } }, asistencias: true }
     });
+    if (!inscripcion || inscripcion.estado !== 'aprobado' || inscripcion.id_usuario !== Number(id_usuario) ||
+        inscripcion.id_horario !== Number(id_horario) || !scheduledDates(inscripcion, fechaKey).includes(fechaKey)) {
+      return res.status(403).json({ message: 'El usuario no tiene acceso al gimnasio en esa fecha y horario' });
+    }
+    const asistenciaExistente = inscripcion.asistencias.find(item => todayKey(item.fecha) === fechaKey);
+    const fecha = new Date(`${fechaKey}T18:00:00.000Z`);
 
     const resultado = asistenciaExistente
       ? await prisma.asistencia.update({
           where: { id_asistencia: asistenciaExistente.id_asistencia },
-          data: { asistio: Boolean(asistio), fecha: new Date() }
+          data: { asistio, fecha }
         })
       : await prisma.asistencia.create({
           data: {
             id_usuario: Number(id_usuario),
             id_inscripcion: Number(id_inscripcion),
             id_horario: Number(id_horario),
-            fecha: new Date(),
-            asistio: Boolean(asistio),
-            id_registrado_por: Number(id_registrado_por || 1)
+            fecha,
+            asistio,
+            id_registrado_por: req.sessionUser.id_usuario
           }
         });
 

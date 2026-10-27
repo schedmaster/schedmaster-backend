@@ -1,43 +1,25 @@
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+  schemas  = ["auth", "control_escolar", "public"]
 }
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
 }
+
+// ==========================================================
+// SCHEMA: auth
+// ==========================================================
 
 model Rol {
   id_rol      Int       @id @default(autoincrement())
   nombre_rol  String
   descripcion String
   usuarios    Usuario[]
-}
 
-model Division {
-  id_division     Int    @id @default(autoincrement())
-  nombre_division String
-  siglas          String
-
-  carreras Carrera[]
-  usuarios Usuario[]
-}
-
-model Carrera {
-  id_carrera      Int     @id @default(autoincrement())
-  nombre_carrera  String
-  modalidad       String?
-  id_division     Int
-
-  division Division  @relation(fields: [id_division], references: [id_division])
-  usuarios Usuario[]
-}
-
-model ListaEspera {
-  id_lista       Int      @id @default(autoincrement())
-  correo         String   @unique
-  fecha_registro DateTime @default(now())
-  estado         String   @default("pendiente")
+  @@schema("auth")
 }
 
 model Usuario {
@@ -53,7 +35,7 @@ model Usuario {
   id_rol           Int
   activo           Boolean @default(true)
 
-  rol      Rol      @relation(fields: [id_rol], references: [id_rol])
+  rol      Rol       @relation(fields: [id_rol], references: [id_rol])
   carrera  Carrera?  @relation(fields: [id_carrera], references: [id_carrera])
   division Division? @relation(fields: [id_division], references: [id_division])
 
@@ -65,51 +47,110 @@ model Usuario {
 
   asistenciasHistorico AsistenciaHistorico[]
   propuestas           Propuesta[]
-  bitacora BitacoraEntrada[]
+  bitacora             BitacoraEntrada[]
   loginChallenges2FA   LoginChallenge2FA[]
   rutinas              Rutina[]
+  notificaciones       Notificacion[]
+
+  @@schema("auth")
+}
+
+model Notificacion {
+  id_notificacion Int       @id @default(autoincrement())
+  id_usuario      Int
+  tipo            String
+  titulo          String
+  mensaje         String    @db.Text
+  fecha_creacion  DateTime  @default(now())
+  fecha_lectura   DateTime?
+
+  usuario Usuario @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
+
+  @@index([id_usuario, fecha_creacion])
+  @@map("notificacion")
+  @@schema("auth")
 }
 
 model LoginChallenge2FA {
-  id            String    @id @default(uuid())
-  id_usuario    Int
-  code_hash     String
-  expires_at    DateTime
-  intent        String    @default("login")
-  attempts      Int       @default(0)
-  max_attempts  Int       @default(5)
-  consumed_at   DateTime?
-  created_at    DateTime  @default(now())
-  last_sent_at  DateTime  @default(now())
-  send_count    Int       @default(1)
+  id           String    @id @default(uuid())
+  id_usuario   Int
+  code_hash    String
+  expires_at   DateTime
+  intent       String    @default("login")
+  attempts     Int       @default(0)
+  max_attempts Int       @default(5)
+  consumed_at  DateTime?
+  created_at   DateTime  @default(now())
+  last_sent_at DateTime  @default(now())
+  send_count   Int       @default(1)
 
   usuario Usuario @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
 
   @@index([id_usuario, intent, consumed_at, expires_at])
   @@map("login_challenge_2fa")
+  @@schema("auth")
+}
+
+// ==========================================================
+// SCHEMA: control_escolar
+// ==========================================================
+
+model Division {
+  id_division     Int    @id @default(autoincrement())
+  nombre_division String
+  siglas          String
+
+  carreras Carrera[]
+  usuarios Usuario[]
+
+  @@schema("control_escolar")
+}
+
+model Carrera {
+  id_carrera     Int     @id @default(autoincrement())
+  nombre_carrera String
+  modalidad      String?
+  id_division    Int
+
+  division Division  @relation(fields: [id_division], references: [id_division])
+  usuarios Usuario[]
+
+  @@schema("control_escolar")
+}
+
+model ListaEspera {
+  id_lista       Int      @id @default(autoincrement())
+  correo         String   @unique
+  fecha_registro DateTime @default(now())
+  estado         String   @default("pendiente")
+
+  @@schema("control_escolar")
 }
 
 model Periodo {
-  id_periodo                Int      @id @default(autoincrement())
-  nombre_periodo            String
+  id_periodo               Int      @id @default(autoincrement())
+  nombre_periodo           String
   fecha_inicio_inscripcion DateTime
-  fecha_fin_inscripcion     DateTime
+  fecha_fin_inscripcion    DateTime
   fecha_inicio_actividades DateTime
-  fecha_fin_periodo         DateTime
-  estado                    String
-  id_entrenador             Int
+  fecha_fin_periodo        DateTime
+  fecha_cierre             DateTime?
+  estado                   String
+  id_entrenador            Int
 
   entrenador Usuario @relation("PeriodoEntrenador", fields: [id_entrenador], references: [id_usuario])
 
   horarios      Horario[]
   inscripciones Inscripcion[]
+
+  @@schema("control_escolar")
 }
 
 model Horario {
-  id_horario       Int      @id @default(autoincrement())
+  id_horario       Int     @id @default(autoincrement())
   id_periodo       Int
-  hora_inicio      String   
-  hora_fin         String   
+  hora_inicio      String
+  hora_fin         String
   tipo_actividad   String?
   capacidad_maxima Int
 
@@ -119,6 +160,8 @@ model Horario {
   inscripciones Inscripcion[]
   asistencias   Asistencia[]
   propuestas    Propuesta[]
+
+  @@schema("control_escolar")
 }
 
 model Dia {
@@ -128,6 +171,8 @@ model Dia {
   horarioDias       HorarioDia[]
   inscripcionesDias InscripcionDia[]
   propuestasDias    PropuestaDia[]
+
+  @@schema("control_escolar")
 }
 
 model HorarioDia {
@@ -139,6 +184,7 @@ model HorarioDia {
   dia     Dia     @relation(fields: [id_dia], references: [id_dia])
 
   @@unique([id_horario, id_dia])
+  @@schema("control_escolar")
 }
 
 model Inscripcion {
@@ -160,6 +206,8 @@ model Inscripcion {
   asistencias       Asistencia[]
   diasSeleccionados InscripcionDia[]
   propuestas        Propuesta[]
+
+  @@schema("control_escolar")
 }
 
 model InscripcionDia {
@@ -169,21 +217,25 @@ model InscripcionDia {
 
   inscripcion Inscripcion @relation(fields: [id_inscripcion], references: [id_inscripcion])
   dia         Dia         @relation(fields: [id_dia], references: [id_dia])
+
+  @@schema("control_escolar")
 }
 
 model Asistencia {
   id_asistencia     Int      @id @default(autoincrement())
-  id_usuario         Int
-  id_inscripcion     Int
-  id_horario         Int
-  fecha              DateTime
-  asistio            Boolean
+  id_usuario        Int
+  id_inscripcion    Int
+  id_horario        Int
+  fecha             DateTime
+  asistio           Boolean
   id_registrado_por Int
 
   usuario     Usuario     @relation("AsistenciaUsuario", fields: [id_usuario], references: [id_usuario])
   registrador Usuario     @relation("AsistenciaRegistrador", fields: [id_registrado_por], references: [id_usuario])
   inscripcion Inscripcion @relation(fields: [id_inscripcion], references: [id_inscripcion])
   horario     Horario     @relation(fields: [id_horario], references: [id_horario])
+
+  @@schema("control_escolar")
 }
 
 model AsistenciaHistorico {
@@ -196,6 +248,8 @@ model AsistenciaHistorico {
   id_usuario     Int
 
   usuario Usuario @relation(fields: [id_usuario], references: [id_usuario])
+
+  @@schema("control_escolar")
 }
 
 model Propuesta {
@@ -205,7 +259,7 @@ model Propuesta {
   id_horario     Int
   id_usuario     Int
 
-  estado          String    @default("pendiente") 
+  estado          String    @default("pendiente")
   fecha_envio     DateTime  @default(now())
   fecha_respuesta DateTime?
 
@@ -214,7 +268,9 @@ model Propuesta {
   usuario     Usuario     @relation(fields: [id_usuario], references: [id_usuario])
 
   dias PropuestaDia[]
+
   @@map("propuesta")
+  @@schema("control_escolar")
 }
 
 model PropuestaDia {
@@ -225,18 +281,22 @@ model PropuestaDia {
 
   propuesta Propuesta @relation(fields: [id_propuesta], references: [id_propuesta])
   dia       Dia       @relation(fields: [id_dia], references: [id_dia])
+
   @@map("propuesta_dia")
-}
-model Anuncio {
-  id                 Int      @id @default(autoincrement())
-  titulo             String
-  descripcion        String
-  prioridad          String
-  fotografia         String?
-  fecha_publicacion  DateTime @default(now())
-  activo             Boolean  @default(true)
+  @@schema("control_escolar")
 }
 
+model Anuncio {
+  id                Int      @id @default(autoincrement())
+  titulo            String
+  descripcion       String
+  prioridad         String
+  fotografia        String?
+  fecha_publicacion DateTime @default(now())
+  activo            Boolean  @default(true)
+
+  @@schema("control_escolar")
+}
 
 model BitacoraEntrada {
   id_entrada   Int      @id @default(autoincrement())
@@ -246,7 +306,13 @@ model BitacoraEntrada {
   fecha        DateTime @default(now())
 
   usuario Usuario @relation(fields: [id_usuario], references: [id_usuario])
+
+  @@schema("control_escolar")
 }
+
+// ==========================================================
+// SCHEMA: public (módulo de rutinas)
+// ==========================================================
 
 model Rutina {
   id_rutina           Int      @id @default(autoincrement())
@@ -257,7 +323,7 @@ model Rutina {
   fecha_creacion      DateTime @default(now())
   fecha_actualizacion DateTime @updatedAt
 
-  usuario Usuario @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
+  usuario Usuario  @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
   origen  Rutina?  @relation("RutinaOrigen", fields: [id_rutina_origen], references: [id_rutina], onDelete: SetNull)
   copias  Rutina[] @relation("RutinaOrigen")
 
@@ -266,6 +332,7 @@ model Rutina {
   @@index([id_usuario])
   @@index([id_rutina_origen])
   @@map("rutina")
+  @@schema("public")
 }
 
 model RutinaEjercicio {
@@ -282,4 +349,5 @@ model RutinaEjercicio {
 
   @@index([id_rutina])
   @@map("rutina_ejercicio")
+  @@schema("public")
 }

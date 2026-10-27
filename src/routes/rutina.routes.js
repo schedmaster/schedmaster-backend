@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 
 const rutinaController = require('../controllers/rutina.controller');
+const { requireSession, requireRoles } = require('../lib/session');
+router.use(requireSession, requireRoles(1, 2));
 
 // GET /api/rutinas -> comunidad (rutinas originales creadas por alumnos)
 router.get('/', rutinaController.obtenerRutinasComunidad);

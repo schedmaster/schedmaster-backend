@@ -3,6 +3,8 @@ const router = express.Router();
 const multer = require("multer");
 const path = require("node:path");
 const adminAsistenciaController = require("../controllers/adminAsistencia.controller");
+const { requireSession, requireRoles } = require('../lib/session');
+router.use(requireSession, requireRoles(3, 4));
 
 const ASISTENCIA_UPLOAD_LIMIT_BYTES = 10 * 1024 * 1024;
 const ALLOWED_FILE_TYPES = new Set([

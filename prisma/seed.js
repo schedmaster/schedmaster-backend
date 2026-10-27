@@ -36,9 +36,8 @@ async function seedCatalogs() {
     skipDuplicates: true
   });
 
-  await prisma.carrera.createMany({
-    data: [
-      { nombre_carrera: 'Mantenimiento Industrial', modalidad: 'Intensiva', id_division: 1 },
+  const careers = [
+    { nombre_carrera: 'Mantenimiento Industrial', modalidad: 'Intensiva', id_division: 1 },
       { nombre_carrera: 'Mecatronica (Automatizacion)', modalidad: 'Intensiva', id_division: 1 },
       { nombre_carrera: 'Mecatronica (Sistemas de Manufactura)', modalidad: 'Intensiva', id_division: 1 },
       { nombre_carrera: 'Ingenieria Industrial', modalidad: 'Intensiva', id_division: 1 },
@@ -64,9 +63,19 @@ async function seedCatalogs() {
       { nombre_carrera: 'Agricultura Sustentable y Protegida', modalidad: 'Intensiva', id_division: 4 },
       { nombre_carrera: 'Licenciatura en Educacion', modalidad: 'Intensiva', id_division: 5 },
       { nombre_carrera: 'Ensenanza del Idioma Ingles', modalidad: 'Intensiva', id_division: 5 }
-    ],
-    skipDuplicates: true
-  });
+    ];
+
+  for (const career of careers) {
+    const exists = await prisma.carrera.findFirst({
+      where: {
+        nombre_carrera: career.nombre_carrera,
+        modalidad: career.modalidad,
+        id_division: career.id_division
+      },
+      select: { id_carrera: true }
+    });
+    if (!exists) await prisma.carrera.create({ data: career });
+  }
 
   await prisma.dia.createMany({
     data: [
@@ -80,6 +89,20 @@ async function seedCatalogs() {
     ],
     skipDuplicates: true
   });
+
+  // Explicit IDs do not advance PostgreSQL sequences automatically.
+  await prisma.$queryRawUnsafe(`
+    SELECT setval(pg_get_serial_sequence('auth."Rol"', 'id_rol'),
+      (SELECT MAX(id_rol) FROM auth."Rol"), true)
+  `);
+  await prisma.$queryRawUnsafe(`
+    SELECT setval(pg_get_serial_sequence('control_escolar."Division"', 'id_division'),
+      (SELECT MAX(id_division) FROM control_escolar."Division"), true)
+  `);
+  await prisma.$queryRawUnsafe(`
+    SELECT setval(pg_get_serial_sequence('control_escolar."Dia"', 'id_dia'),
+      (SELECT MAX(id_dia) FROM control_escolar."Dia"), true)
+  `);
 }
 
 async function seedPrivilegedUsers() {
