@@ -10,13 +10,15 @@
 -- una fila aquí. El código dura 10 minutos. Cuando la ESP32 lo manda al
 -- backend y es válido, se marca como usado y se crea (o actualiza) el
 -- registro en control_escolar."Asistencia" con asistio = true.
+-- Los códigos de la pestaña "Pruebas" (es_prueba = true) no tocan la tabla
+-- Asistencia, salvo que el alumno marque guardar_historial.
 -- ==========================================================
 
 CREATE TABLE IF NOT EXISTS "control_escolar"."codigo_asistencia" (
   "id_codigo"      SERIAL       NOT NULL,
   "id_usuario"     INTEGER      NOT NULL,
-  "id_inscripcion" INTEGER      NOT NULL,
-  "id_horario"     INTEGER      NOT NULL,
+  "id_inscripcion" INTEGER,                         -- NULL en códigos de prueba sin inscripción
+  "id_horario"     INTEGER,
   "codigo"         VARCHAR(6)   NOT NULL,
   "fecha_sesion"   VARCHAR(10)  NOT NULL,          -- 'YYYY-MM-DD' en hora de CDMX
   "creado_en"      TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -24,8 +26,16 @@ CREATE TABLE IF NOT EXISTS "control_escolar"."codigo_asistencia" (
   "usado_en"       TIMESTAMP(3),
   "id_asistencia"  INTEGER,
   "dispositivo"    VARCHAR(60),
+  "es_prueba"      BOOLEAN      NOT NULL DEFAULT false,  -- generado desde la pestaña "Pruebas"
+  "guardar_historial" BOOLEAN   NOT NULL DEFAULT false,  -- la prueba también registra asistencia real
   CONSTRAINT "codigo_asistencia_pkey" PRIMARY KEY ("id_codigo")
 );
+
+-- Si la tabla ya existía de una versión anterior de este script, se ajusta:
+ALTER TABLE "control_escolar"."codigo_asistencia" ADD COLUMN IF NOT EXISTS "es_prueba" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "control_escolar"."codigo_asistencia" ADD COLUMN IF NOT EXISTS "guardar_historial" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "control_escolar"."codigo_asistencia" ALTER COLUMN "id_inscripcion" DROP NOT NULL;
+ALTER TABLE "control_escolar"."codigo_asistencia" ALTER COLUMN "id_horario" DROP NOT NULL;
 
 CREATE INDEX IF NOT EXISTS "codigo_asistencia_codigo_usado_en_idx"
   ON "control_escolar"."codigo_asistencia" ("codigo", "usado_en");
