@@ -14,6 +14,8 @@ router.get('/notificaciones', controller.getNotificaciones);
 router.get('/asistencia', asistencia.getEstado);
 router.post('/asistencia/codigo', asistencia.generarCodigo);
 router.get('/asistencia/codigo/:id', asistencia.consultarCodigo);
+router.get('/asistencia/prueba', asistencia.getPruebas);
+router.post('/asistencia/prueba/codigo', asistencia.generarCodigoPrueba);
 router.put('/notificaciones/:id/leer', controller.readNotification);
 
 module.exports = router;

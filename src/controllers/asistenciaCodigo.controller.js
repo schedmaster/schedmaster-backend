@@ -24,10 +24,24 @@ async function inscripcionVigente(idUsuario, client = prisma) {
 
 function codigoActivoDeHoy(idUsuario, hoy, now = new Date(), client = prisma) {
   return client.codigoAsistencia.findFirst({
-    where: { id_usuario: idUsuario, fecha_sesion: hoy, usado_en: null, expira_en: { gt: now } },
+    where: { id_usuario: idUsuario, fecha_sesion: hoy, usado_en: null, expira_en: { gt: now }, es_prueba: false },
     orderBy: { creado_en: 'desc' }
   });
 }
+
+// Código de 6 dígitos que no choque con ningún otro código activo (real o de prueba).
+async function codigoLibre(now) {
+  for (let intento = 0; intento < 15; intento += 1) {
+    const candidato = generarCodigo();
+    const choque = await prisma.codigoAsistencia.findFirst({
+      where: { codigo: candidato, usado_en: null, expira_en: { gt: now } }, select: { id_codigo: true }
+    });
+    if (!choque) return candidato;
+  }
+  return null;
+}
+
+const pruebasHabilitadas = () => process.env.ASISTENCIA_PRUEBAS !== 'false';
 
 function serializarCodigo(codigo) {
   return codigo ? { id_codigo: codigo.id_codigo, codigo: codigo.codigo, expira_en: codigo.expira_en } : null;
@@ -88,15 +102,7 @@ exports.generarCodigo = async (req, res) => {
     if (hoy.estado === 'pronto') return res.status(409).json({ message: `Podrás generar tu código a partir de las ${hoy.ventana_abre}` });
     if (hoy.estado === 'cerrada') return res.status(409).json({ message: `La tolerancia para registrar asistencia terminó a las ${hoy.ventana_cierra}` });
 
-    // Código de 6 dígitos que no choque con otro código activo.
-    let codigo = null;
-    for (let intento = 0; intento < 15 && !codigo; intento += 1) {
-      const candidato = generarCodigo();
-      const choque = await prisma.codigoAsistencia.findFirst({
-        where: { codigo: candidato, usado_en: null, expira_en: { gt: now } }, select: { id_codigo: true }
-      });
-      if (!choque) codigo = candidato;
-    }
+    const codigo = await codigoLibre(now);
     if (!codigo) return res.status(503).json({ message: 'No se pudo generar un código, intenta de nuevo' });
 
     const creado = await prisma.codigoAsistencia.create({
@@ -134,6 +140,84 @@ exports.consultarCodigo = async (req, res) => {
   } catch (error) {
     console.error('Error al consultar codigo de asistencia:', error);
     return res.status(500).json({ message: 'Error al consultar tu código' });
+  }
+};
+
+// ==========================================================
+// Pestaña "Pruebas" — códigos sin restricción de horario
+// ----------------------------------------------------------
+// Sirven para probar la ESP32 a cualquier hora. No requieren inscripción y
+// NO se guardan en el historial, salvo que el alumno marque
+// "guardar_historial" (y tenga una inscripción vigente).
+// Se desactiva poniendo ASISTENCIA_PRUEBAS=false en Render.
+// ==========================================================
+function estadoCodigo(codigo, now) {
+  return codigo.usado_en ? 'usado' : codigo.expira_en <= now ? 'expirado' : 'pendiente';
+}
+
+exports.getPruebas = async (req, res) => {
+  try {
+    const now = new Date();
+    const idUsuario = req.sessionUser.id_usuario;
+    const [actual, recientes] = await Promise.all([
+      inscripcionVigente(idUsuario),
+      prisma.codigoAsistencia.findMany({
+        where: { id_usuario: idUsuario, es_prueba: true }, orderBy: { creado_en: 'desc' }, take: 6
+      })
+    ]);
+    const activo = recientes.find(item => estadoCodigo(item, now) === 'pendiente') || null;
+    return res.json({
+      ahora: now.toISOString(),
+      habilitado: pruebasHabilitadas(),
+      tolerancia_min: TOLERANCIA_MIN,
+      inscripcion_vigente: Boolean(actual),
+      codigo: activo ? { ...serializarCodigo(activo), guardar_historial: activo.guardar_historial } : null,
+      recientes: recientes.map(item => ({
+        id_codigo: item.id_codigo, codigo: item.codigo, creado_en: item.creado_en,
+        usado_en: item.usado_en, guardar_historial: item.guardar_historial, estado: estadoCodigo(item, now)
+      }))
+    });
+  } catch (error) {
+    console.error('Error al obtener pruebas de asistencia:', error);
+    return res.status(500).json({ message: 'Error al cargar las pruebas' });
+  }
+};
+
+exports.generarCodigoPrueba = async (req, res) => {
+  try {
+    if (!pruebasHabilitadas()) return res.status(403).json({ message: 'Las pruebas están desactivadas' });
+    const now = new Date();
+    const idUsuario = req.sessionUser.id_usuario;
+    const guardarHistorial = req.body?.guardar_historial === true;
+    const actual = guardarHistorial ? await inscripcionVigente(idUsuario) : null;
+    if (guardarHistorial && !actual) {
+      return res.status(409).json({ message: 'Para guardar en tu historial necesitas una inscripción vigente al gym' });
+    }
+
+    // Cada código de prueba nuevo reemplaza al anterior que siga activo.
+    await prisma.codigoAsistencia.updateMany({
+      where: { id_usuario: idUsuario, es_prueba: true, usado_en: null, expira_en: { gt: now } },
+      data: { expira_en: now }
+    });
+
+    const codigo = await codigoLibre(now);
+    if (!codigo) return res.status(503).json({ message: 'No se pudo generar un código, intenta de nuevo' });
+    const creado = await prisma.codigoAsistencia.create({
+      data: {
+        id_usuario: idUsuario,
+        id_inscripcion: actual?.id_inscripcion ?? null,
+        id_horario: actual?.id_horario ?? null,
+        codigo,
+        fecha_sesion: todayKey(now),
+        expira_en: new Date(now.getTime() + TOLERANCIA_MIN * 60 * 1000),
+        es_prueba: true,
+        guardar_historial: guardarHistorial
+      }
+    });
+    return res.status(201).json({ ...serializarCodigo(creado), guardar_historial: guardarHistorial, ahora: now.toISOString() });
+  } catch (error) {
+    console.error('Error al generar codigo de prueba:', error);
+    return res.status(500).json({ message: 'Error al generar el código de prueba' });
   }
 };
 
@@ -208,6 +292,9 @@ exports.registrarDesdeDispositivo = async (req, res) => {
       });
       if (reclamado.count === 0) throw httpError(409, 'Codigo ya usado');
 
+      // Prueba que no se guarda: solo se marca como usado.
+      if (encontrado.es_prueba && (!encontrado.guardar_historial || !encontrado.id_inscripcion)) return encontrado;
+
       const fecha = new Date(`${hoy}T18:00:00.000Z`); // misma convención que el registro manual del admin
       const existentes = await tx.asistencia.findMany({ where: { id_inscripcion: encontrado.id_inscripcion } });
       const deHoy = existentes.find(item => todayKey(item.fecha) === hoy);
@@ -225,12 +312,19 @@ exports.registrarDesdeDispositivo = async (req, res) => {
           });
 
       await tx.codigoAsistencia.update({ where: { id_codigo: encontrado.id_codigo }, data: { id_asistencia: asistencia.id_asistencia } });
-      await notifyUser(encontrado.id_usuario, 'asistencia', 'Asistencia registrada',
-        'Tu asistencia de hoy quedó registrada en el gimnasio. ¡Buen entrenamiento!', tx);
+      if (!encontrado.es_prueba) {
+        await notifyUser(encontrado.id_usuario, 'asistencia', 'Asistencia registrada',
+          'Tu asistencia de hoy quedó registrada en el gimnasio. ¡Buen entrenamiento!', tx);
+      }
       return encontrado;
     });
 
-    return res.json({ ok: true, mensaje: 'Asistencia exitosa', nombre: nombreParaOled(resultado.usuario) });
+    return res.json({
+      ok: true,
+      mensaje: resultado.es_prueba ? 'Prueba exitosa' : 'Asistencia exitosa',
+      prueba: resultado.es_prueba,
+      nombre: nombreParaOled(resultado.usuario)
+    });
   } catch (error) {
     if (error.statusCode) return res.status(error.statusCode).json({ ok: false, mensaje: error.message });
     console.error('Error al registrar asistencia desde dispositivo:', error);

@@ -261,8 +261,8 @@ model AsistenciaHistorico {
 model CodigoAsistencia {
   id_codigo      Int       @id @default(autoincrement())
   id_usuario     Int
-  id_inscripcion Int
-  id_horario     Int
+  id_inscripcion Int?
+  id_horario     Int?
   codigo         String    @db.VarChar(6)
   fecha_sesion   String    @db.VarChar(10)
   creado_en      DateTime  @default(now())
@@ -270,10 +270,12 @@ model CodigoAsistencia {
   usado_en       DateTime?
   id_asistencia  Int?
   dispositivo    String?   @db.VarChar(60)
+  es_prueba         Boolean @default(false)
+  guardar_historial Boolean @default(false)
 
-  usuario     Usuario     @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
-  inscripcion Inscripcion @relation(fields: [id_inscripcion], references: [id_inscripcion], onDelete: Cascade)
-  horario     Horario     @relation(fields: [id_horario], references: [id_horario])
+  usuario     Usuario      @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
+  inscripcion Inscripcion? @relation(fields: [id_inscripcion], references: [id_inscripcion], onDelete: Cascade)
+  horario     Horario?     @relation(fields: [id_horario], references: [id_horario])
   asistencia  Asistencia? @relation(fields: [id_asistencia], references: [id_asistencia], onDelete: SetNull)
 
   @@index([codigo, usado_en])
