@@ -2,7 +2,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const prisma = require("../../prisma/client");
 const { isGymCurrent, todayKey } = require('../lib/periods');
-const { scheduledDates } = require('../services/constancia.service');
+const { scheduledDates, normalizarDia } = require('../services/constancia.service');
 
 // ==========================================
 // 1. OBTENER ASISTENCIAS PARA ADMIN
@@ -70,7 +70,7 @@ exports.getAsistenciasAdmin = async (req, res) => {
       };
     }).filter(ins => {
       if (!ins.diasHorario || ins.diasHorario.length === 0) return true;
-      return ins.diasHorario.includes(diaSemanaFecha);
+      return ins.diasHorario.map(normalizarDia).includes(normalizarDia(diaSemanaFecha));
     });
 
     res.json(estado && estado !== 'Todos' ? data.filter(d => d.estado.toLowerCase() === estado.toLowerCase()) : data);

@@ -2,18 +2,24 @@ const { dateKey, todayKey, isClosed } = require('../lib/periods');
 
 const DAY_NAMES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 
+// La tabla Dia guarda 'Miercoles' y 'Sabado' sin acento: se comparan sin
+// acentos ni mayúsculas para que esos días sí cuenten como sesión.
+function normalizarDia(nombre) {
+  return String(nombre || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
 function scheduledDates(inscripcion, untilKey = null) {
   const periodo = inscripcion.periodo;
   const approvedKey = inscripcion.fecha_decision ? todayKey(inscripcion.fecha_decision) : dateKey(periodo.fecha_inicio_actividades);
   const startKey = [dateKey(periodo.fecha_inicio_actividades), approvedKey].sort().at(-1);
   const endKey = untilKey ? [dateKey(periodo.fecha_fin_periodo), untilKey].sort()[0] : dateKey(periodo.fecha_fin_periodo);
-  const dayNames = new Set(inscripcion.diasSeleccionados.map(item => item.dia.nombre.toLocaleLowerCase('es-MX')));
+  const dayNames = new Set(inscripcion.diasSeleccionados.map(item => normalizarDia(item.dia.nombre)));
   const dates = [];
   if (startKey > endKey || dayNames.size === 0) return dates;
   const cursor = new Date(`${startKey}T12:00:00.000Z`);
   const end = new Date(`${endKey}T12:00:00.000Z`);
   while (cursor <= end) {
-    if (dayNames.has(DAY_NAMES[cursor.getUTCDay()].toLocaleLowerCase('es-MX'))) dates.push(cursor.toISOString().slice(0, 10));
+    if (dayNames.has(normalizarDia(DAY_NAMES[cursor.getUTCDay()]))) dates.push(cursor.toISOString().slice(0, 10));
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
   return dates;
@@ -51,4 +57,4 @@ function priorityLabel(percentage) {
   return 'baja';
 }
 
-module.exports = { scheduledDates, attendanceSummary, getUserConstancy, priorityLabel };
+module.exports = { normalizarDia, scheduledDates, attendanceSummary, getUserConstancy, priorityLabel };
