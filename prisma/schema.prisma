@@ -51,6 +51,7 @@ model Usuario {
   loginChallenges2FA   LoginChallenge2FA[]
   rutinas              Rutina[]
   notificaciones       Notificacion[]
+  codigosAsistencia    CodigoAsistencia[]
 
   @@schema("auth")
 }
@@ -160,6 +161,7 @@ model Horario {
   inscripciones Inscripcion[]
   asistencias   Asistencia[]
   propuestas    Propuesta[]
+  codigosAsistencia CodigoAsistencia[]
 
   @@schema("control_escolar")
 }
@@ -206,6 +208,7 @@ model Inscripcion {
   asistencias       Asistencia[]
   diasSeleccionados InscripcionDia[]
   propuestas        Propuesta[]
+  codigosAsistencia CodigoAsistencia[]
 
   @@schema("control_escolar")
 }
@@ -234,6 +237,7 @@ model Asistencia {
   registrador Usuario     @relation("AsistenciaRegistrador", fields: [id_registrado_por], references: [id_usuario])
   inscripcion Inscripcion @relation(fields: [id_inscripcion], references: [id_inscripcion])
   horario     Horario     @relation(fields: [id_horario], references: [id_horario])
+  codigos     CodigoAsistencia[]
 
   @@schema("control_escolar")
 }
@@ -249,6 +253,32 @@ model AsistenciaHistorico {
 
   usuario Usuario @relation(fields: [id_usuario], references: [id_usuario])
 
+  @@schema("control_escolar")
+}
+
+// Codigos temporales (10 min) que el alumno teclea en la ESP32 para
+// registrar su asistencia. Ver prisma/sql/20261203_codigo_asistencia.postgres.sql
+model CodigoAsistencia {
+  id_codigo      Int       @id @default(autoincrement())
+  id_usuario     Int
+  id_inscripcion Int
+  id_horario     Int
+  codigo         String    @db.VarChar(6)
+  fecha_sesion   String    @db.VarChar(10)
+  creado_en      DateTime  @default(now())
+  expira_en      DateTime
+  usado_en       DateTime?
+  id_asistencia  Int?
+  dispositivo    String?   @db.VarChar(60)
+
+  usuario     Usuario     @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
+  inscripcion Inscripcion @relation(fields: [id_inscripcion], references: [id_inscripcion], onDelete: Cascade)
+  horario     Horario     @relation(fields: [id_horario], references: [id_horario])
+  asistencia  Asistencia? @relation(fields: [id_asistencia], references: [id_asistencia], onDelete: SetNull)
+
+  @@index([codigo, usado_en])
+  @@index([id_usuario, fecha_sesion])
+  @@map("codigo_asistencia")
   @@schema("control_escolar")
 }
 
